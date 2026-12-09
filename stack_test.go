@@ -1,10 +1,11 @@
 package xerr_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
-	"github.com/Ali127Dev/xerr/v3"
+	"github.com/Ali127Dev/xerr/v4"
 )
 
 func TestError_Stack_EmptyByDefault(t *testing.T) {
@@ -33,7 +34,7 @@ func TestError_Stack_CapturesCallSite(t *testing.T) {
 	}
 }
 
-func panickingFuncForTest() (err *xerr.Error) {
+func panickingFuncForTest() (err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			err = xerr.Recover(v)
@@ -43,9 +44,9 @@ func panickingFuncForTest() (err *xerr.Error) {
 }
 
 func TestRecover_CapturesPanicAsError(t *testing.T) {
-	e := panickingFuncForTest()
+	e, ok := xerr.FromError(panickingFuncForTest())
 
-	if e == nil {
+	if !ok {
 		t.Fatal("Recover should have produced an *Error")
 	}
 	if e.Code() != xerr.CodePanic {
@@ -67,7 +68,7 @@ func TestRecover_CapturesPanicAsError(t *testing.T) {
 func TestRecover_WithErrorValue(t *testing.T) {
 	cause := errPanic{"db closed"}
 
-	var got *xerr.Error
+	var got error
 	func() {
 		defer func() {
 			if v := recover(); v != nil {
@@ -77,14 +78,43 @@ func TestRecover_WithErrorValue(t *testing.T) {
 		panic(cause)
 	}()
 
-	if got.Err() != cause {
-		t.Fatalf("Err() = %v, want the original error value %v", got.Err(), cause)
+	xe, _ := xerr.FromError(got)
+	if xe.Err() != cause || !errors.Is(got, cause) {
+		t.Fatalf("Err() = %v, want the original error value %v", xe.Err(), cause)
 	}
 }
 
 func TestRecover_NilReturnsNil(t *testing.T) {
-	if xerr.Recover(nil) != nil {
-		t.Fatal("Recover(nil) should return nil")
+	if err := xerr.Recover(nil); err != nil {
+		t.Fatalf("Recover(nil) = %#v, want an untyped nil error", err)
+	}
+}
+
+// unconditionalRecover uses the documented "call Recover unconditionally"
+// pattern; with no panic it must leave err untouched (nil).
+func unconditionalRecover(panics bool) (err error) {
+	defer func() {
+		if perr := xerr.Recover(recover()); perr != nil {
+			err = perr
+		}
+	}()
+	if panics {
+		panic("x")
+	}
+	return nil
+}
+
+func TestRecover_UnconditionalPattern(t *testing.T) {
+	if err := unconditionalRecover(false); err != nil {
+		t.Fatalf("no panic: err = %v, want nil", err)
+	}
+	err := unconditionalRecover(true)
+	if !xerr.HasCode(err, xerr.CodePanic) {
+		t.Fatalf("panic: err = %v, want CodePanic", err)
+	}
+	xe, _ := xerr.FromError(err)
+	if !strings.Contains(xe.Stack(), "unconditionalRecover") {
+		t.Fatalf("Stack() = %q, want the panicking function", xe.Stack())
 	}
 }
 

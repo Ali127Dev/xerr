@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/Ali127Dev/xerr/v3"
+	"github.com/Ali127Dev/xerr/v4"
 )
 
 func TestRegisterCode_RegistersKindAndHTTPStatus(t *testing.T) {

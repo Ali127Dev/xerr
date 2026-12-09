@@ -9,14 +9,14 @@ import (
 // needs nothing beyond the field name. Reasons whose sentence depends on
 // Params (a bound, an allowed set, ...) are handled separately in
 // DefaultMessage, since they each need their own param lookup.
-var staticViolationMessages = map[ErrorReason]string{
-	ErrorReasonRequired:      "%s is required",
-	ErrorReasonInvalidFormat: "%s has an invalid format",
-	ErrorReasonMismatch:      "%s does not match",
-	ErrorReasonAlreadyExists: "%s already exists",
-	ErrorReasonNotFound:      "%s was not found",
-	ErrorReasonCorrupted:     "%s is corrupted",
-	ErrorReasonExpired:       "%s has expired",
+var staticViolationMessages = map[Reason]string{
+	ReasonRequired:      "%s is required",
+	ReasonInvalidFormat: "%s has an invalid format",
+	ReasonMismatch:      "%s does not match",
+	ReasonAlreadyExists: "%s already exists",
+	ReasonNotFound:      "%s was not found",
+	ReasonCorrupted:     "%s is corrupted",
+	ReasonExpired:       "%s has expired",
 }
 
 // DefaultMessage renders a plain-English fallback sentence for a
@@ -30,27 +30,27 @@ var staticViolationMessages = map[ErrorReason]string{
 // enum is for); reach for DefaultMessage only as a fallback.
 func (v Violation) DefaultMessage() string {
 	switch v.Reason {
-	case ErrorReasonInvalidValue:
+	case ReasonInvalidValue:
 		if allowed, ok := v.Params["allowed"]; ok {
 			return fmt.Sprintf("%s must be one of %v", v.Field, allowed)
 		}
 		return fmt.Sprintf("%s has an invalid value", v.Field)
-	case ErrorReasonTooShort:
+	case ReasonTooShort:
 		if minLen, ok := v.Params["min"]; ok {
 			return fmt.Sprintf("%s must be at least %v characters", v.Field, minLen)
 		}
 		return fmt.Sprintf("%s is too short", v.Field)
-	case ErrorReasonTooLong:
+	case ReasonTooLong:
 		if maxLen, ok := v.Params["max"]; ok {
 			return fmt.Sprintf("%s must be at most %v characters", v.Field, maxLen)
 		}
 		return fmt.Sprintf("%s is too long", v.Field)
-	case ErrorReasonTooSmall:
+	case ReasonTooSmall:
 		if minVal, ok := v.Params["min"]; ok {
 			return fmt.Sprintf("%s must be at least %v", v.Field, minVal)
 		}
 		return fmt.Sprintf("%s is too small", v.Field)
-	case ErrorReasonTooLarge:
+	case ReasonTooLarge:
 		if maxVal, ok := v.Params["max"]; ok {
 			return fmt.Sprintf("%s must be at most %v", v.Field, maxVal)
 		}
@@ -65,11 +65,20 @@ func (v Violation) DefaultMessage() string {
 
 // DefaultMessage returns a best-effort human-readable message: the
 // explicit Message if one was set, otherwise each Violation's
-// DefaultMessage joined together, otherwise a generic fallback based on
-// Kind. Same scope note as Violation.DefaultMessage: a fallback for
+// DefaultMessage joined together, otherwise a generic fallback — the
+// code itself when the error is Exposed, or "something went wrong" when
+// it is not. Same scope note as Violation.DefaultMessage: a fallback for
 // contexts with no frontend to build their own copy, not a replacement
 // for one that has.
+//
+// Unlike MarshalJSON, DefaultMessage does not hide Message or
+// Violations of an unexposed error — it is meant for CLIs and
+// human-readable logs, not for client responses.
 func (e *Error) DefaultMessage() string {
+	if e == nil {
+		return "something went wrong"
+	}
+
 	if e.message != "" {
 		return e.message
 	}
@@ -82,7 +91,7 @@ func (e *Error) DefaultMessage() string {
 		return strings.Join(parts, "; ")
 	}
 
-	if e.kind.Safe() {
+	if e.Exposed() {
 		return e.code.String()
 	}
 	return "something went wrong"

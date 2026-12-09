@@ -2,32 +2,41 @@ package xerr
 
 import "net/http"
 
-// Code represents a machine-readable application error code.
+// Code represents a machine-readable application error code. Its string
+// value is the wire format sent to clients, so it is part of your API
+// contract: never change the value of a published code.
 type Code string
 
+// String returns the code's wire value.
 func (c Code) String() string { return string(c) }
 
+// HTTPStatus reports the HTTP status registered for this code (see
+// RegisterCode), or 500 for an unregistered code. This is the raw
+// registry value; (*Error).HTTPStatus additionally turns a 4xx into 500
+// when the error is not exposed — use that one for responses.
 func (c Code) HTTPStatus() int {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
-
-	if status, ok := codeStatuses[c]; ok {
-		return status
+	if info, ok := lookup(c); ok {
+		return info.status
 	}
 	return http.StatusInternalServerError
 }
 
 // Kind reports the default Kind for this code, which in turn decides
-// whether an error carrying it is exposed to clients by default. See
+// whether an error carrying it is exposed to clients by default. An
+// unregistered code reports KindUnknown (never exposed). See
 // RegisterCode.
 func (c Code) Kind() Kind {
-	registryMu.RLock()
-	defer registryMu.RUnlock()
-
-	if kind, ok := codeKinds[c]; ok {
-		return kind
+	if info, ok := lookup(c); ok {
+		return info.kind
 	}
 	return KindUnknown
+}
+
+// Registered reports whether c is a built-in code or was added with
+// RegisterCode.
+func (c Code) Registered() bool {
+	_, ok := lookup(c)
+	return ok
 }
 
 // ========================
@@ -61,8 +70,8 @@ const (
 	CodeUnauthorized        Code = "UNAUTHORIZED"
 	CodeInvalidCredentials  Code = "INVALID_CREDENTIALS" //nolint:gosec
 	CodeInvalidToken        Code = "INVALID_TOKEN"
-	CodeExpiredToken        Code = "TOKEN_EXPIRED"
-	CodeRefreshTokenInvalid Code = "INVALID_REFRESH_TOKEN"
+	CodeTokenExpired        Code = "TOKEN_EXPIRED"
+	CodeInvalidRefreshToken Code = "INVALID_REFRESH_TOKEN"
 )
 
 // ========================
@@ -109,10 +118,10 @@ const (
 // ========================
 
 const (
-	CodeDatabaseError   Code = "DATABASE_ERROR"
-	CodeDuplicateKey    Code = "DUPLICATE_KEY"
-	CodeForeignKeyError Code = "FOREIGN_KEY_CONSTRAINT"
-	CodeRecordNotFound  Code = "RECORD_NOT_FOUND"
+	CodeDatabaseError        Code = "DATABASE_ERROR"
+	CodeDuplicateKey         Code = "DUPLICATE_KEY"
+	CodeForeignKeyConstraint Code = "FOREIGN_KEY_CONSTRAINT"
+	CodeRecordNotFound       Code = "RECORD_NOT_FOUND"
 )
 
 // ========================

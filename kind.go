@@ -26,6 +26,7 @@ const (
 	KindUnknown Kind = "unknown"
 )
 
+// String returns the kind's name.
 func (k Kind) String() string { return string(k) }
 
 // known reports whether k is one of the four defined Kind constants.
@@ -52,64 +53,4 @@ func (k Kind) Safe() bool {
 	default:
 		return false
 	}
-}
-
-// codeKinds maps an error Code to its default Kind. Codes not present
-// default to KindUnknown (unsafe to expose).
-//
-// Unexported since v3: the only way to add a code is RegisterCode,
-// which takes the lock Code.Kind()/Code.HTTPStatus() use for reads and
-// validates its input, instead of letting a caller write an
-// unvalidated, unlocked entry straight into this map (as was possible
-// through the exported CodesKind var in v2).
-var codeKinds = map[Code]Kind{
-	// System / Internal
-	CodeInternalError:      KindUnknown,
-	CodeUnknownError:       KindUnknown,
-	CodeServiceUnavailable: KindInfrastructure,
-	CodePanic:              KindUnknown,
-
-	// Request
-	CodeBadRequest:       KindDomain,
-	CodeValidationFailed: KindDomain,
-	CodeMalformedJSON:    KindDomain,
-	CodeMissingField:     KindDomain,
-	CodeInvalidParam:     KindDomain,
-
-	// Authentication
-	CodeUnauthorized:        KindApplication,
-	CodeInvalidCredentials:  KindApplication,
-	CodeInvalidToken:        KindApplication,
-	CodeExpiredToken:        KindApplication,
-	CodeRefreshTokenInvalid: KindApplication,
-
-	// Authorization
-	CodeForbidden:         KindApplication,
-	CodePermissionDenied:  KindApplication,
-	CodeInsufficientScope: KindApplication,
-
-	// Resource
-	CodeNotFound:        KindDomain,
-	CodeAlreadyExists:   KindDomain,
-	CodeResourceLocked:  KindDomain,
-	CodeResourceDeleted: KindDomain,
-
-	// Business Logic
-	CodeConflict:        KindDomain,
-	CodeOperationFailed: KindDomain,
-	CodeInvalidState:    KindDomain,
-
-	// Rate Limit / Security
-	CodeTooManyRequests: KindApplication,
-
-	// Storage / Database
-	CodeDatabaseError:   KindInfrastructure,
-	CodeDuplicateKey:    KindInfrastructure,
-	CodeForeignKeyError: KindInfrastructure,
-	CodeRecordNotFound:  KindInfrastructure,
-
-	// External / Network
-	CodeNetworkError:    KindInfrastructure,
-	CodeTimeout:         KindInfrastructure,
-	CodeExternalService: KindInfrastructure,
 }

@@ -3,7 +3,7 @@ package xerr_test
 import (
 	"testing"
 
-	"github.com/Ali127Dev/xerr/v3"
+	"github.com/Ali127Dev/xerr/v4"
 )
 
 func TestViolation_DefaultMessage(t *testing.T) {
@@ -14,22 +14,22 @@ func TestViolation_DefaultMessage(t *testing.T) {
 	}{
 		{
 			"required",
-			xerr.Violation{Field: fieldEmail, Reason: xerr.ErrorReasonRequired},
+			xerr.Violation{Field: fieldEmail, Reason: xerr.ReasonRequired},
 			"email is required",
 		},
 		{
 			"too_short with param",
-			xerr.Violation{Field: fieldPassword, Reason: xerr.ErrorReasonTooShort, Params: map[string]any{"min": 8}},
+			xerr.Violation{Field: fieldPassword, Reason: xerr.ReasonTooShort, Params: map[string]any{"min": 8}},
 			"password must be at least 8 characters",
 		},
 		{
 			"too_short without param",
-			xerr.Violation{Field: fieldPassword, Reason: xerr.ErrorReasonTooShort},
+			xerr.Violation{Field: fieldPassword, Reason: xerr.ReasonTooShort},
 			"password is too short",
 		},
 		{
 			"invalid_value with allowed param",
-			xerr.Violation{Field: "status", Reason: xerr.ErrorReasonInvalidValue, Params: map[string]any{"allowed": []string{"draft", "published"}}},
+			xerr.Violation{Field: "status", Reason: xerr.ReasonInvalidValue, Params: map[string]any{"allowed": []string{"draft", "published"}}},
 			"status must be one of [draft published]",
 		},
 	}
@@ -46,7 +46,7 @@ func TestViolation_DefaultMessage(t *testing.T) {
 func TestError_DefaultMessage_PrefersExplicitMessage(t *testing.T) {
 	e := xerr.New(xerr.CodeConflict,
 		xerr.WithMessage("coupon already redeemed"),
-		xerr.WithViolation("code", xerr.ErrorReasonAlreadyExists),
+		xerr.WithViolation("code", xerr.ReasonAlreadyExists),
 	)
 
 	if got := e.DefaultMessage(); got != "coupon already redeemed" {
@@ -56,8 +56,8 @@ func TestError_DefaultMessage_PrefersExplicitMessage(t *testing.T) {
 
 func TestError_DefaultMessage_FallsBackToViolations(t *testing.T) {
 	e := xerr.New(xerr.CodeValidationFailed,
-		xerr.WithViolation(fieldEmail, xerr.ErrorReasonRequired),
-		xerr.WithViolation(fieldPassword, xerr.ErrorReasonTooShort, xerr.P("min", 8)),
+		xerr.WithViolation(fieldEmail, xerr.ReasonRequired),
+		xerr.WithViolation(fieldPassword, xerr.ReasonTooShort, xerr.P("min", 8)),
 	)
 
 	want := "email is required; password must be at least 8 characters"

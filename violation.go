@@ -3,14 +3,14 @@ package xerr
 // Violation describes a single field-level rule violation.
 //
 // Reason is the stable, translatable identifier the client uses to look
-// up a localized message template (see ErrorReason). Params carries the
+// up a localized message template (see Reason). Params carries the
 // dynamic values that template needs — e.g. {"min": 8} alongside
-// ErrorReasonTooShort — and is the only place free-form data belongs:
-// Reason itself must stay within the fixed ErrorReason enum so a
+// ReasonTooShort — and is the only place free-form data belongs:
+// Reason itself must stay within the fixed Reason enum so a
 // frontend translation table never goes stale.
 type Violation struct {
 	Field  string         `json:"field"`
-	Reason ErrorReason    `json:"reason"`
+	Reason Reason         `json:"reason"`
 	Params map[string]any `json:"params,omitempty"`
 }
 

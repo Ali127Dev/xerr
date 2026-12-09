@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/Ali127Dev/xerr/v3"
+	"github.com/Ali127Dev/xerr/v4"
 )
 
 func TestError_LogValue_IncludesUnexposedFields(t *testing.T) {

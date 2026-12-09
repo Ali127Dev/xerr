@@ -22,11 +22,13 @@ This guide walks through every feature, step by step, with runnable code. No pri
 - [Step 14: HTTP status codes](#step-14-http-status-codes)
 - [Step 15: Wiring it into an HTTP framework](#step-15-wiring-it-into-an-http-framework)
 - [Step 16: Swagger / OpenAPI docs](#step-16-swagger--openapi-docs)
+- [Step 17: Sentinels, `With`, and service-to-service errors](#step-17-sentinels-with-and-service-to-service-errors)
 - [Reference: built-in codes](#reference-built-in-codes)
 - [Reference: built-in violation reasons](#reference-built-in-violation-reasons)
 - [Reference: full API](#reference-full-api)
+- [Production checklist](#production-checklist)
+- [Migrating from v3 to v4](#migrating-from-v3-to-v4)
 - [Migrating from v2 to v3](#migrating-from-v2-to-v3)
-- [Gotcha: typed nil](#gotcha-typed-nil)
 - [License](#license)
 
 ---
@@ -48,18 +50,20 @@ Without a library, you end up hand-writing an `if` somewhere in every handler to
 ## Install
 
 ```sh
-go get github.com/Ali127Dev/xerr/v3
+go get github.com/Ali127Dev/xerr/v4
 ```
 
 Import it like this:
 
 ```go
-import "github.com/Ali127Dev/xerr/v3"
+import "github.com/Ali127Dev/xerr/v4"
 ```
 
-The Go package name is still `xerr` (the `/v3` is just part of the module path, required by Go once a library makes a breaking change — see [CHANGELOG.md](CHANGELOG.md)). So in code you still write `xerr.New(...)`, `xerr.Code`, etc., exactly as shown below.
+Requires Go 1.25+. No dependencies outside the standard library.
 
-Coming from `v2`? See [Migrating from v2 to v3](#migrating-from-v2-to-v3).
+The Go package name is still `xerr` (the `/v4` is just part of the module path, required by Go once a library makes a breaking change — see [CHANGELOG.md](CHANGELOG.md)). So in code you still write `xerr.New(...)`, `xerr.Code`, etc., exactly as shown below.
+
+Coming from `v3`? See [Migrating from v3 to v4](#migrating-from-v3-to-v4).
 
 ---
 
@@ -93,7 +97,7 @@ func init() {
 }
 ```
 
-`RegisterCode` panics if the code is already registered — whether that's one of `xerr`'s own built-ins or a code your application registered earlier — so a typo that collides with an existing code fails loudly at startup instead of silently changing that code's behavior. It also panics on malformed input: an empty code, a `Kind` outside the four defined constants, or an `httpStatus` outside 400-599. `xerr` itself stays generic and knows nothing about any single application's domain (entity names, plan tiers, feature flags, ...) — every app-specific code, like `CodeCouponExpired` above, is defined and registered by the application that owns it.
+`RegisterCode` panics if the code is already registered — whether that's one of `xerr`'s own built-ins or a code your application registered earlier — so a typo that collides with an existing code fails loudly at startup instead of silently changing that code's behavior. It also panics on malformed input: an empty or lower-case code (codes must match `^[A-Z][A-Z0-9_]*$`), a `Kind` outside the four defined constants, or an `httpStatus` outside 400-599. `xerr` itself stays generic and knows nothing about any single application's domain (entity names, plan tiers, feature flags, ...) — every app-specific code, like `CodeCouponExpired` above, is defined and registered by the application that owns it.
 
 Once registered, a custom code behaves exactly like a built-in one everywhere — `Kind()`, `HTTPStatus()`, `Exposed()`, `MarshalJSON`, `ExposedCodes()` (below).
 
@@ -104,7 +108,7 @@ xerr.CodeNotFound.HTTPStatus() // 404
 xerr.CodeNotFound.Kind()       // xerr.KindDomain
 ```
 
-`HTTPStatus()` is what you'd expect — the right HTTP status for that kind of problem. `Kind()` is explained next, and it's the most important concept in this library.
+`HTTPStatus()` is what you'd expect — the right HTTP status for that kind of problem (see [Step 14](#step-14-http-status-codes) for how an *error's* status differs when it isn't exposed). `Registered()` tells you whether a code is known at all. `Kind()` is explained next, and it's the most important concept in this library.
 
 ---
 
@@ -185,8 +189,8 @@ Good when you have a frontend that wants to translate error messages itself, or 
 
 ```go
 err := xerr.New(xerr.CodeValidationFailed,
-    xerr.WithViolation("email", xerr.ErrorReasonInvalidFormat),
-    xerr.WithViolation("password", xerr.ErrorReasonTooShort, xerr.P("min", 8)),
+    xerr.WithViolation("email", xerr.ReasonInvalidFormat),
+    xerr.WithViolation("password", xerr.ReasonTooShort, xerr.P("min", 8)),
 )
 ```
 
@@ -201,7 +205,7 @@ err := xerr.New(xerr.CodeValidationFailed,
 ```
 
 - `field` — which field the problem is about.
-- `reason` — a **fixed, stable string** from the [`ErrorReason` enum](#reference-built-in-violation-reasons). Give this list to your frontend team once, they build one translation table (`too_short` → "must be at least {min} characters" in every supported language), and it never needs to change again, no matter how the English wording evolves.
+- `reason` — a **fixed, stable string** from the [`Reason` enum](#reference-built-in-violation-reasons). Give this list to your frontend team once, they build one translation table (`too_short` → "must be at least {min} characters" in every supported language), and it never needs to change again, no matter how the English wording evolves.
 - `params` — the dynamic values a translated message needs, e.g. `{"min": 8}`. This is the one place that's intentionally *not* a fixed enum, because it has to carry arbitrary numbers/strings.
 
 If you already have a list of violations built by something else (e.g. a third-party validation library), attach them all at once instead of one by one:
@@ -233,7 +237,7 @@ Nothing stops you from setting both — e.g. a short message for a toast notific
 ```go
 err := xerr.New(xerr.CodeValidationFailed,
     xerr.WithMessage("please fix the highlighted fields"),
-    xerr.WithViolation("email", xerr.ErrorReasonInvalidFormat),
+    xerr.WithViolation("email", xerr.ReasonInvalidFormat),
 )
 ```
 
@@ -287,13 +291,24 @@ if err := row.Scan(&user); err != nil {
 }
 ```
 
-`Wrap(nil, ...)` returns `nil` — handy when you write `return xerr.Wrap(err, ...)` at the end of a function and `err` might already be `nil`.
+`Wrap` returns the plain `error` interface, and `Wrap(nil, ...)` returns a **real, untyped `nil`** — so the tail-call form is safe:
+
+```go
+func (r *Repo) Save(ctx context.Context, u User) error {
+    _, err := r.db.ExecContext(ctx, q, u.ID)
+    return xerr.Wrap(err, xerr.CodeDatabaseError) // nil when the exec succeeded
+}
+```
+
+(Up to v3, `Wrap` returned `*xerr.Error`, and a nil `*xerr.Error` stored in an `error` is *not* `== nil` — the classic Go typed-nil trap. v4 closes it by construction.) When you need the concrete type, get it back with `FromError`/`From`, or build it with `New(code, WithErr(err))`.
 
 You can see the wrapped cause with `.Err()`, and it also shows up automatically at the end of `.Error()`:
 
 ```go
-err.Err()   // the original *sql.ErrNoRows (or whatever it was)
-err.Error() // "RECORD_NOT_FOUND (infrastructure): sql: no rows in result set"
+xe, _ := xerr.FromError(err)
+xe.Err()    // the original sql.ErrNoRows (or whatever it was)
+xe.Error()  // "RECORD_NOT_FOUND (infrastructure): sql: no rows in result set"
+errors.Is(err, sql.ErrNoRows) // true — the cause stays in the chain
 ```
 
 `.Err()` is **never** included in the JSON response — same rule as `Diagnostics`.
@@ -337,10 +352,8 @@ func (s *UserService) GetUser(ctx context.Context, id string) (*User, error) {
 func GetUserHandler(w http.ResponseWriter, r *http.Request) {
     user, err := userService.GetUser(r.Context(), id)
     if err != nil {
-        xe, _ := xerr.FromError(err)
-        slog.Error("get user failed", "err", xe) // full detail, safely
-        w.WriteHeader(xe.HTTPStatus())
-        json.NewEncoder(w).Encode(xe) // {"code":"RESOURCE_NOT_FOUND","message":"user not found"}
+        slog.ErrorContext(r.Context(), "get user failed", "err", err) // full detail, safely
+        _ = xerr.WriteHTTP(w, err) // 404 {"code":"RESOURCE_NOT_FOUND","message":"user not found"}
         return
     }
     // ...
@@ -349,7 +362,7 @@ func GetUserHandler(w http.ResponseWriter, r *http.Request) {
 
 What the client sees: `{"code":"RESOURCE_NOT_FOUND","message":"user not found"}` — clean and safe.
 
-What your logs see (via `slog.Error("...", "err", xe)`): the full chain, including the original `sql: no rows in result set` and the `UserRepo.FindByID` diagnostic — because `slog`'s view of an `*xerr.Error` is a completely different, unfiltered view from the JSON one. That's covered next.
+What your logs see (via `slog.Error("...", "err", err)`): the full chain, including the original `sql: no rows in result set` and the `UserRepo.FindByID` diagnostic — because `slog`'s view of an `*xerr.Error` is a completely different, unfiltered view from the JSON one. That's covered next.
 
 ---
 
@@ -375,6 +388,16 @@ if errors.As(err, &xe) {
 
 // FromError is the same thing, just shorter to write:
 xe, ok := xerr.FromError(err)
+
+// From always gives you an *Error: the one in the chain, or the plain
+// error wrapped as an unexposed CodeUnknownError (nil stays nil).
+xe := xerr.From(err)
+```
+
+**`HasCode`** — the short form of the `errors.Is` check above; it looks at every `*xerr.Error` in the chain:
+
+```go
+if xerr.HasCode(err, xerr.CodeNotFound) { ... }
 ```
 
 **`Unwrap`** — also works, since `xerr.Error` implements the standard `Unwrap() error` method, so `errors.Unwrap(err)` walks the chain one step at a time just like it would for any wrapped error.
@@ -420,7 +443,7 @@ if err != nil {
 ```
 
 ```go
-fmt.Println(xe.Stack())
+fmt.Println(xe.Stack())   // or: fmt.Printf("%+v\n", xe) — the error line followed by the stack
 // github.com/you/app/internal/payment.(*Client).Charge
 //     /home/you/app/internal/payment/client.go:42
 // github.com/you/app/internal/service.(*OrderService).Pay
@@ -451,7 +474,17 @@ func (s *Service) Handle(ctx context.Context, req Request) (resp Response, err e
 }
 ```
 
-The resulting error uses `CodePanic` (`KindUnknown` — unsafe by default, so a client only ever sees a generic internal-error response, never the panic message). `Recover(nil)` returns `nil`, so it's safe to call unconditionally right after `recover()`.
+The resulting error (an `error` whose concrete type is `*xerr.Error`) uses `CodePanic` (`KindUnknown` — unsafe by default, so a client only ever sees a generic internal-error response, never the panic message). If the panic value was itself an `error`, it stays reachable with `errors.Is`/`errors.As`. `Recover(nil)` returns an untyped `nil`, so it's safe to call unconditionally:
+
+```go
+defer func() {
+    if perr := xerr.Recover(recover()); perr != nil {
+        err = perr
+    }
+}()
+```
+
+In HTTP middleware, re-panic `http.ErrAbortHandler` instead of converting it — `net/http` uses it to abort a response on purpose.
 
 ---
 
@@ -461,15 +494,15 @@ Sometimes there's no frontend to build a message from `Reason` + `Params` — a 
 
 ```go
 err := xerr.New(xerr.CodeValidationFailed,
-    xerr.WithViolation("email", xerr.ErrorReasonRequired),
-    xerr.WithViolation("password", xerr.ErrorReasonTooShort, xerr.P("min", 8)),
+    xerr.WithViolation("email", xerr.ReasonRequired),
+    xerr.WithViolation("password", xerr.ReasonTooShort, xerr.P("min", 8)),
 )
 
 fmt.Println(err.DefaultMessage())
 // "email is required; password must be at least 8 characters"
 ```
 
-The rule it follows: use the explicit `Message` if one was set; otherwise join every `Violation`'s own `DefaultMessage()`; otherwise fall back to a generic sentence based on `Kind` (the code itself if the error is safe, or just `"something went wrong"` if it isn't).
+The rule it follows: use the explicit `Message` if one was set; otherwise join every `Violation`'s own `DefaultMessage()`; otherwise fall back to a generic sentence (the code itself if the error is `Exposed()`, or just `"something went wrong"` if it isn't). It is meant for CLIs and human-readable logs — for client responses use `MarshalJSON`/`WriteHTTP`, which hide unexposed detail.
 
 **Important:** this is *not* a translation/localization system. There's no language catalog, no locale switching, nothing pluggable — it only ever produces English. Wherever you actually have a frontend, prefer letting it build the message itself from `Reason` + `Params` (that's exactly what that enum exists for). Use `DefaultMessage()` only where that's not an option.
 
@@ -483,6 +516,15 @@ Every error already knows its HTTP status, derived from its `Code`:
 xerr.New(xerr.CodeNotFound).HTTPStatus()        // 404
 xerr.New(xerr.CodeDatabaseError).HTTPStatus()   // 500
 xerr.New(xerr.CodeTooManyRequests).HTTPStatus() // 429
+```
+
+One safety rule applies: **an error that is not `Exposed()` never answers with a 4xx.** Its body is the generic `{"code":"INTERNAL_SERVER_ERROR"}`, so sending, say, the 404 registered for `CodeRecordNotFound` or the 409 of `CodeDuplicateKey` would contradict the body and leak exactly what the body hides. Such errors answer 500. 5xx statuses (502/503/504) are kept, because they reveal nothing and proxies and retry policies depend on them.
+
+```go
+xerr.New(xerr.CodeRecordNotFound).HTTPStatus()                        // 500 (infra, hidden)
+xerr.New(xerr.CodeRecordNotFound, xerr.WithExpose(true)).HTTPStatus() // 404
+xerr.New(xerr.CodeTimeout).HTTPStatus()                               // 504
+xerr.CodeRecordNotFound.HTTPStatus()                                  // 404 — the raw registry value
 ```
 
 See the [full table](#reference-built-in-codes) below for every built-in code.
@@ -503,19 +545,27 @@ func ErrorHandler(c *gin.Context) {
 
     err := c.Errors.Last().Err
 
-    xe, ok := xerr.FromError(err)
-    if !ok {
-        // some code returned a plain error, not an *xerr.Error — treat
-        // it as an unknown, unsafe-to-expose failure
-        xe = xerr.New(xerr.CodeInternalError, xerr.WithErr(err))
-    }
+    // From: the *xerr.Error in the chain, or a plain error wrapped as an
+    // unexposed CodeUnknownError.
+    xe := xerr.From(err)
 
-    slog.Error("request failed", "err", xe)
+    slog.ErrorContext(c.Request.Context(), "request failed", "err", err)
     c.JSON(xe.HTTPStatus(), xe)
 }
 ```
 
-The same pattern works with `net/http`, Echo, Fiber, chi, etc. — the important part is always the same two lines: log the full `*xerr.Error`, then `json.Marshal`/serialize that same value for the response body.
+With plain `net/http` (or chi, or anything that hands you an `http.ResponseWriter`), `WriteHTTP` does the whole client half — normalize, set `Content-Type` and `X-Content-Type-Options: nosniff`, write the status and the safe body:
+
+```go
+func handle(w http.ResponseWriter, r *http.Request) {
+    if err := serve(w, r); err != nil {
+        slog.ErrorContext(r.Context(), "request failed", "err", err)
+        _ = xerr.WriteHTTP(w, err)
+    }
+}
+```
+
+The important part is always the same two lines: log the original error (full detail), then serialize `xerr.From(err)` for the response body.
 
 ---
 
@@ -524,20 +574,20 @@ The same pattern works with `net/http`, Echo, Fiber, chi, etc. — the important
 For `swaggo/swag`-style generators, use the dedicated DTOs — they mirror the exact JSON shape without exposing any internal fields:
 
 ```go
-// @Failure 400 {object} xerr.SwaggerErrOutput
-// @Failure 404 {object} xerr.SwaggerErrOutput
-// @Failure 500 {object} xerr.SwaggerErrOutput
+// @Failure 400 {object} xerr.SwaggerError
+// @Failure 404 {object} xerr.SwaggerError
+// @Failure 500 {object} xerr.SwaggerError
 ```
 
 ```go
-type SwaggerErrOutput struct {
+type SwaggerError struct {
     Code       string                   `json:"code" example:"VALIDATION_FAILED"`
     Message    string                   `json:"message,omitempty" example:"invalid request body"`
     Params     map[string]any           `json:"params,omitempty" example:"resource:product"`
-    Violations []SwaggerViolationOutput `json:"violations,omitempty"`
+    Violations []SwaggerViolation `json:"violations,omitempty"`
 }
 
-type SwaggerViolationOutput struct {
+type SwaggerViolation struct {
     Field  string         `json:"field" example:"email"`
     Reason string         `json:"reason" example:"invalid_format"`
     Params map[string]any `json:"params,omitempty" example:"min:8"`
@@ -546,7 +596,7 @@ type SwaggerViolationOutput struct {
 
 ### Making `code` render as an enum
 
-`SwaggerErrOutput.Code` is a plain `string`, not a generated enum — `xerr` only knows its own built-in codes plus whatever your application registered with `RegisterCode`, so it can't bake a closed set into this struct without also knowing every domain code your application defines. If you want `code` to render as an OpenAPI enum, build the value list yourself and apply it as a `swaggo` `enums:"..."` tag (or an equivalent doc-generation step) on your own copy of the struct:
+`SwaggerError.Code` is a plain `string`, not a generated enum — `xerr` only knows its own built-in codes plus whatever your application registered with `RegisterCode`, so it can't bake a closed set into this struct without also knowing every domain code your application defines. If you want `code` to render as an OpenAPI enum, build the value list yourself and apply it as a `swaggo` `enums:"..."` tag (or an equivalent doc-generation step) on your own copy of the struct:
 
 ```go
 func exposedCodeNames() []string {
@@ -560,6 +610,46 @@ func exposedCodeNames() []string {
 ```
 
 `ExposedCodes()` returns every code whose *default* `Kind` is safe to expose — see [Step 2](#step-2-understand-code) for `RegisterCode` and the note there about `WithExpose` overrides not being reflected here.
+
+---
+
+## Step 17: Sentinels, `With`, and service-to-service errors
+
+**Sentinels.** A package-level error is convenient for `errors.Is`, but it's a shared value — never add detail to it in place. `With` returns a deep copy with extra options applied, leaving the sentinel untouched (safe from any number of goroutines):
+
+```go
+var ErrUserNotFound = xerr.New(xerr.CodeNotFound, xerr.WithMessage("user not found"))
+
+func (s *Service) Get(ctx context.Context, id string) (*User, error) {
+    // ...
+    return nil, ErrUserNotFound.With(xerr.WithDiagnostic(xerr.DiagnosticResource, "user:"+id))
+}
+
+errors.Is(err, ErrUserNotFound) // true — identity is the Code
+```
+
+**Decoding another service's error.** `*xerr.Error` implements `json.Unmarshaler`, so a Go client can decode an error response body produced by `MarshalJSON` and branch on it:
+
+```go
+var remote *xerr.Error
+if err := json.NewDecoder(resp.Body).Decode(&remote); err == nil {
+    if xerr.HasCode(remote, xerr.CodeNotFound) { ... }
+}
+```
+
+The wire format has no `Kind`, so the decoded error takes the code's **locally registered** `Kind`. A code this process never registered decodes as `KindUnknown` and is therefore *not* re-exposed if you pass it on to your own client — forward it deliberately with `remote.With(xerr.WithExpose(true))` if that's what you want. Decoding fails if `code` is missing.
+
+---
+
+## Production checklist
+
+- **Register every application code in `init()`**, before serving traffic. `RegisterCode` panics on duplicates and malformed input, so mistakes surface at startup.
+- **Log the original error, respond with `From(err)` / `WriteHTTP`.** The log view (`Error()`, `LogValue`, `%+v`) includes causes, diagnostics and stacks; the client view never does.
+- **Put anything secret in `WithDiagnostic`**, never in `WithMessage`/`WithParam`/`WithViolation` — diagnostics have no exposure switch at all.
+- **Use `WithStack()` on infrastructure/unknown errors** you'll want to debug; skip it on hot-path validation errors.
+- **Never mutate a shared sentinel** — use `.With(...)`.
+- **Param values should be JSON-encodable.** If one isn't, `MarshalJSON` drops the free-form params rather than failing the response — but you lose that detail on the wire.
+- **Treat `Code` values as API.** Clients branch on them; never change a published code's string.
 
 ---
 
@@ -593,8 +683,8 @@ Every code below has a default `Kind` (safe to expose or not) and a default HTTP
 | `CodeUnauthorized` (`UNAUTHORIZED`) | `KindApplication` | 401 |
 | `CodeInvalidCredentials` (`INVALID_CREDENTIALS`) | `KindApplication` | 401 |
 | `CodeInvalidToken` (`INVALID_TOKEN`) | `KindApplication` | 401 |
-| `CodeExpiredToken` (`TOKEN_EXPIRED`) | `KindApplication` | 401 |
-| `CodeRefreshTokenInvalid` (`INVALID_REFRESH_TOKEN`) | `KindApplication` | 401 |
+| `CodeTokenExpired` (`TOKEN_EXPIRED`) | `KindApplication` | 401 |
+| `CodeInvalidRefreshToken` (`INVALID_REFRESH_TOKEN`) | `KindApplication` | 401 |
 
 ### Authorization
 
@@ -633,7 +723,7 @@ Every code below has a default `Kind` (safe to expose or not) and a default HTTP
 |---|---|---|
 | `CodeDatabaseError` (`DATABASE_ERROR`) | `KindInfrastructure` | 500 |
 | `CodeDuplicateKey` (`DUPLICATE_KEY`) | `KindInfrastructure` | 409 |
-| `CodeForeignKeyError` (`FOREIGN_KEY_CONSTRAINT`) | `KindInfrastructure` | 409 |
+| `CodeForeignKeyConstraint` (`FOREIGN_KEY_CONSTRAINT`) | `KindInfrastructure` | 409 |
 | `CodeRecordNotFound` (`RECORD_NOT_FOUND`) | `KindInfrastructure` | 404 |
 
 > Notice `CodeRecordNotFound` (infra, hidden) vs `CodeNotFound` (domain, shown) — this pair is exactly the repository-vs-domain distinction from [Step 8](#step-8-the-full-ddd-pattern--repository--service--http).
@@ -654,20 +744,20 @@ You are not limited to these — define your own `Code` constants freely (`const
 
 Use these with `WithViolation(field, reason, params...)`. `params` in the table below are the `Param` keys that [`DefaultMessage()`](#step-13-defaultmessage--a-plain-english-fallback) understands for that reason — your own frontend translation table can use the same keys, or different ones entirely, since this is just a suggestion, not enforced by the type system.
 
-| `ErrorReason` | String value | Relevant params |
+| `Reason` | String value | Relevant params |
 |---|---|---|
-| `ErrorReasonRequired` | `required` | — |
-| `ErrorReasonInvalidFormat` | `invalid_format` | — |
-| `ErrorReasonInvalidValue` | `invalid_value` | `allowed` |
-| `ErrorReasonTooShort` | `too_short` | `min` |
-| `ErrorReasonTooLong` | `too_long` | `max` |
-| `ErrorReasonTooSmall` | `too_small` | `min` |
-| `ErrorReasonTooLarge` | `too_large` | `max` |
-| `ErrorReasonMismatch` | `mismatch` | — |
-| `ErrorReasonAlreadyExists` | `already_exists` | — |
-| `ErrorReasonNotFound` | `not_found` | — |
-| `ErrorReasonCorrupted` | `corrupted` | — |
-| `ErrorReasonExpired` | `expired` | — |
+| `ReasonRequired` | `required` | — |
+| `ReasonInvalidFormat` | `invalid_format` | — |
+| `ReasonInvalidValue` | `invalid_value` | `allowed` |
+| `ReasonTooShort` | `too_short` | `min` |
+| `ReasonTooLong` | `too_long` | `max` |
+| `ReasonTooSmall` | `too_small` | `min` |
+| `ReasonTooLarge` | `too_large` | `max` |
+| `ReasonMismatch` | `mismatch` | — |
+| `ReasonAlreadyExists` | `already_exists` | — |
+| `ReasonNotFound` | `not_found` | — |
+| `ReasonCorrupted` | `corrupted` | — |
+| `ReasonExpired` | `expired` | — |
 
 ---
 
@@ -677,10 +767,13 @@ Use these with `WithViolation(field, reason, params...)`. `params` in the table 
 
 | Function | What it does |
 |---|---|
-| `New(code Code, opts ...ErrorOption) *Error` | Create a fresh error. `Kind` defaults from `code.Kind()`. |
-| `Wrap(err error, code Code, opts ...ErrorOption) *Error` | Same as `New`, plus attaches `err` as the cause. Returns `nil` if `err` is `nil`. |
-| `Recover(v any, opts ...ErrorOption) *Error` | Converts a recovered panic value (from `recover()`) into an error with `CodePanic` and a captured stack. Returns `nil` if `v` is `nil`. |
-| `FromError(err error) (*Error, bool)` | Finds an `*Error` anywhere in `err`'s chain. Thin wrapper over `errors.As`. |
+| `New(code Code, opts ...ErrorOption) *Error` | Create a fresh error. `Kind` defaults from `code.Kind()`. Never nil. |
+| `Wrap(err error, code Code, opts ...ErrorOption) error` | Same as `New`, plus attaches `err` as the cause. Returns an untyped `nil` if `err` is `nil`. |
+| `Recover(v any, opts ...ErrorOption) error` | Converts a recovered panic value (from `recover()`) into an `*Error` with `CodePanic` and a captured stack. Returns an untyped `nil` if `v` is `nil`. |
+| `FromError(err error) (*Error, bool)` | Finds the outermost `*Error` in `err`'s chain. Thin wrapper over `errors.As`. |
+| `From(err error) *Error` | Like `FromError`, but a plain error becomes an unexposed `CodeUnknownError`; `nil` stays `nil`. |
+| `HasCode(err error, code Code) bool` | Whether any `*Error` in the chain has `code`. |
+| `WriteHTTP(w http.ResponseWriter, err error) error` | Writes the client-safe JSON response (status, headers, body) for any error. |
 
 ### Registration
 
@@ -690,13 +783,13 @@ Use these with `WithViolation(field, reason, params...)`. `params` in the table 
 | `RegisteredCodes() map[Code]Kind` | Every registered code (built-ins and anything from `RegisterCode`), regardless of whether it's safe to expose. |
 | `ExposedCodes() map[Code]Kind` | Every registered code whose default `Kind` is safe to expose (`Kind.Safe()`) — built-ins and anything from `RegisterCode`. Handy for a Swagger enum or a sync test. See [Step 16](#step-16-swagger--openapi-docs). |
 
-### Options (pass any combination to `New`/`Wrap`/`Recover`)
+### Options (pass any combination to `New`/`Wrap`/`Recover`/`With`)
 
 | Option | Effect |
 |---|---|
 | `WithMessage(string)` | Sets a ready-to-display message. Sent to client only if `Exposed()`. |
 | `WithParam(key string, value any)` | Sets one error-level param (e.g. `resource`, `max`). Sent to client only if `Exposed()`. Repeatable; a later call with the same key overwrites it. |
-| `WithViolation(field string, reason ErrorReason, params ...Param)` | Appends one field violation. Repeatable. |
+| `WithViolation(field string, reason Reason, params ...Param)` | Appends one field violation. Repeatable. |
 | `WithViolations(vs ...Violation)` | Appends a pre-built batch of violations. |
 | `WithErr(error)` | Attaches the wrapped cause. Log-only, never serialized. |
 | `WithDiagnostic(key DiagnosticKey, value string)` | Attaches an internal-only debug note. Log-only, never serialized. |
@@ -708,14 +801,14 @@ Use these with `WithViolation(field, reason, params...)`. `params` in the table 
 
 | Type | Shape |
 |---|---|
-| `Error` | The error type itself. Implements `error`, `Unwrap() error`, `Is(error) bool`, `MarshalJSON`, `slog.LogValuer`. |
-| `Code` | `string`. Has `.String()`, `.HTTPStatus() int`, `.Kind() Kind`. |
+| `Error` | The error type itself. Implements `error`, `Unwrap() error`, `Is(error) bool`, `json.Marshaler`, `json.Unmarshaler`, `fmt.Formatter`, `slog.LogValuer`. All methods are safe on a nil `*Error`. |
+| `Code` | `string`. Has `.String()`, `.HTTPStatus() int`, `.Kind() Kind`, `.Registered() bool`. |
 | `Kind` | `string`: `KindDomain`, `KindApplication`, `KindInfrastructure`, `KindUnknown`. Has `.String()`, `.Safe() bool`. |
-| `Violation` | `struct { Field string; Reason ErrorReason; Params map[string]any }`. Has `.DefaultMessage() string`. |
+| `Violation` | `struct { Field string; Reason Reason; Params map[string]any }`. Has `.DefaultMessage() string`. |
 | `Param` | `struct { Key string; Value any }`. Build with `P(key, value)`. |
-| `ErrorReason` | `string` enum — see [table above](#reference-built-in-violation-reasons). |
+| `Reason` | `string` enum — see [table above](#reference-built-in-violation-reasons). |
 | `DiagnosticKey` | `string`. Built-ins: `DiagnosticOperation`, `DiagnosticReason`, `DiagnosticResource`. |
-| `SwaggerErrOutput`, `SwaggerViolationOutput` | Plain DTOs for Swagger/OpenAPI doc generators. |
+| `SwaggerError`, `SwaggerViolation` | Plain DTOs for Swagger/OpenAPI doc generators. |
 
 ### `*Error` methods
 
@@ -730,13 +823,49 @@ Use these with `WithViolation(field, reason, params...)`. `params` in the table 
 | `Err() error` | The wrapped cause, if any | Log-only, never in JSON. |
 | `Stack() string` | Formatted call stack, or `""` | Log-only, never in JSON. Only set if `WithStack()`/`Recover` was used. |
 | `Exposed() bool` | Whether `Message`/`Params`/`Violations` reach the client | Defaults to `Kind().Safe()`; overridden by `WithExpose`. |
-| `HTTPStatus() int` | HTTP status for `Code()` | |
+| `HTTPStatus() int` | HTTP status for the response | The code's status, except a 4xx becomes 500 when not `Exposed()`. See [Step 14](#step-14-http-status-codes). |
+| `With(opts ...ErrorOption) *Error` | A deep copy with `opts` applied | The receiver is never modified. See [Step 17](#step-17-sentinels-with-and-service-to-service-errors). |
 | `DefaultMessage() string` | Best-effort English fallback text | See [Step 13](#step-13-defaultmessage--a-plain-english-fallback). |
 | `Error() string` | One-line description for plain-text logs | Always full detail; excludes `Stack()`. |
 | `Unwrap() error` | The wrapped cause | For `errors.Unwrap`/`errors.Is`/`errors.As`. |
 | `Is(target error) bool` | Whether `target` has the same `Code()` | For `errors.Is`. |
-| `MarshalJSON() ([]byte, error)` | Client-safe JSON | See [Step 3](#step-3-understand-kind-and-who-gets-to-see-what). |
+| `MarshalJSON() ([]byte, error)` | Client-safe JSON | See [Step 3](#step-3-understand-kind-and-who-gets-to-see-what). Never fails because of an unencodable param. |
+| `UnmarshalJSON([]byte) error` | Decodes a `MarshalJSON` body | See [Step 17](#step-17-sentinels-with-and-service-to-service-errors). |
+| `Format(fmt.State, rune)` | `%v`/`%s`: `Error()`; `%+v`: plus stack | |
 | `LogValue() slog.Value` | Structured log view | See [Step 10](#step-10-logging-with-logslog). Unfiltered — includes everything, unlike `MarshalJSON`. |
+
+---
+
+## Migrating from v3 to v4
+
+v4 is a correctness release: it removes the typed-nil trap, makes HTTP status agree with what the client is shown, and fixes naming inconsistencies. JSON output for exposed errors is byte-for-byte unchanged.
+
+**1. Bump the import path** to `github.com/Ali127Dev/xerr/v4`.
+
+**2. `Wrap` and `Recover` return `error`.** Most call sites (`return xerr.Wrap(err, ...)` from a function returning `error`) compile unchanged — and are now correct when `err` is nil. If you held the result as `*xerr.Error`:
+
+```diff
+-xe := xerr.Wrap(err, xerr.CodeDatabaseError)
+-status := xe.HTTPStatus()
++xe := xerr.From(xerr.Wrap(err, xerr.CodeDatabaseError))   // or xerr.New(code, xerr.WithErr(err))
++status := xe.HTTPStatus()
+```
+
+**3. Renamed identifiers** (wire values unchanged — clients see no difference):
+
+| v3 | v4 |
+|---|---|
+| `ErrorReason`, `ErrorReasonRequired`, … | `Reason`, `ReasonRequired`, … |
+| `CodeExpiredToken` | `CodeTokenExpired` (`"TOKEN_EXPIRED"`) |
+| `CodeRefreshTokenInvalid` | `CodeInvalidRefreshToken` (`"INVALID_REFRESH_TOKEN"`) |
+| `CodeForeignKeyError` | `CodeForeignKeyConstraint` (`"FOREIGN_KEY_CONSTRAINT"`) |
+| `SwaggerErrOutput`, `SwaggerViolationOutput` | `SwaggerError`, `SwaggerViolation` |
+
+A mechanical rewrite: `gofmt -r 'xerr.CodeExpiredToken -> xerr.CodeTokenExpired' -w .` (repeat per name), or a `sed` over your sources.
+
+**4. `(*Error).HTTPStatus()` for unexposed errors.** A hidden error whose code maps to a 4xx now reports 500, matching its `INTERNAL_SERVER_ERROR` body. `Code.HTTPStatus()` still returns the raw registered value.
+
+**5. `DefaultMessage()`** now keys its generic fallback on `Exposed()` (so `WithExpose` is honored), not on `Kind().Safe()`.
 
 ---
 
@@ -785,19 +914,6 @@ If you were already using `RegisterCode` (the documented v2.1.0 path), nothing c
 ```
 
 **4. `RegisterCode` got stricter.** It was already documented to panic on a duplicate/collision (v2.1.0). v3 additionally panics on malformed input: an empty or lower-case code (codes must match `^[A-Z][A-Z0-9_]*$`, the same shape as every built-in), a `Kind` outside the four defined constants, or an `httpStatus` outside 400-599. If your registered codes already followed the built-in naming convention (as the examples throughout this README do), nothing changes for you.
-
----
-
-## Gotcha: typed nil
-
-`Wrap(nil, ...)` and `Recover(nil)` return a literal `nil` of the concrete type `*xerr.Error`. That's completely fine as long as you keep using that concrete type — but Go has a well-known trap if you assign it to a plain `error` interface variable:
-
-```go
-var err error = xerr.Wrap(nil, xerr.CodeInternalError)
-err != nil // true! even though there's no real error
-```
-
-This happens because an `error` interface value is only truly `nil` when *both* its type and its value are nil — and here the type (`*xerr.Error`) is not nil, only the value inside it is. This is a general Go language behavior, not something specific to `xerr` — just keep it in mind at the exact point where a `*xerr.Error` gets assigned to a plain `error`. In practice, this is rarely an issue: `return xerr.Wrap(err, ...)` from a function that already declares an `error` return type has this exact shape, so always check the *original* `err` for `nil` first, the same way you would before calling `Wrap` at all.
 
 ---
 

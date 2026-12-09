@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/Ali127Dev/xerr/v3"
+	"github.com/Ali127Dev/xerr/v4"
 )
 
 func TestCode_HTTPStatus_KnownCode(t *testing.T) {

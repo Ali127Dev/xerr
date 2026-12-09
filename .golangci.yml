@@ -67,6 +67,7 @@ linters:
       - linters:
           - errcheck
           - gocyclo
+          - goconst
         path: _test\.go
       - linters:
           - gosec

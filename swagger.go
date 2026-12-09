@@ -1,6 +1,6 @@
 package xerr
 
-// SwaggerErrOutput represents the public JSON structure of xerr.Error.
+// SwaggerError represents the public JSON structure of xerr.Error.
 //
 // This is used only for Swagger and documentation.
 // Actual API responses are produced by MarshalJSON of xerr.Error.
@@ -13,16 +13,16 @@ package xerr
 // combine xerr.ExposedCodes() with your own domain codes — and apply it
 // as a swaggo `enums:"..."` tag (or an equivalent doc-generation step)
 // on your own copy of this struct.
-type SwaggerErrOutput struct {
-	Code       string                   `json:"code" example:"VALIDATION_FAILED"`
-	Message    string                   `json:"message,omitempty" example:"invalid request body"`
-	Params     map[string]any           `json:"params,omitempty" swaggertype:"object" example:"resource:product"`
-	Violations []SwaggerViolationOutput `json:"violations,omitempty"`
+type SwaggerError struct {
+	Code       string             `json:"code" example:"VALIDATION_FAILED"`
+	Message    string             `json:"message,omitempty" example:"invalid request body"`
+	Params     map[string]any     `json:"params,omitempty" swaggertype:"object" example:"resource:product"`
+	Violations []SwaggerViolation `json:"violations,omitempty"`
 } // @name Error
 
-// SwaggerViolationOutput represents the public JSON structure of a
+// SwaggerViolation represents the public JSON structure of a
 // xerr.Violation, for Swagger and documentation purposes only.
-type SwaggerViolationOutput struct {
+type SwaggerViolation struct {
 	Field  string         `json:"field" example:"email"`
 	Reason string         `json:"reason" example:"invalid_format"`
 	Params map[string]any `json:"params,omitempty" swaggertype:"object" example:"min:8"`

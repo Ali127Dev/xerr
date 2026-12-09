@@ -14,7 +14,13 @@ import "log/slog"
 // consults Exposed and always includes Kind, Diagnostics, and Err — the
 // exact fields the client boundary hides — because this path is for
 // your logger, never for a client response.
+//
+// A nil *Error logs as an empty value instead of panicking.
 func (e *Error) LogValue() slog.Value {
+	if e == nil {
+		return slog.Value{}
+	}
+
 	attrs := make([]slog.Attr, 0, 8)
 
 	attrs = append(attrs,

@@ -45,7 +45,7 @@ func WithExpose(expose bool) ErrorOption {
 // needs (e.g. P("min", 8)). Use this when the client should build its
 // own localized message. Independent of WithMessage — set either, both,
 // or neither. Can be called multiple times to report several violations.
-func WithViolation(field string, reason ErrorReason, params ...Param) ErrorOption {
+func WithViolation(field string, reason Reason, params ...Param) ErrorOption {
 	return func(e *Error) {
 		v := Violation{Field: field, Reason: reason}
 		if len(params) > 0 {

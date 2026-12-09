@@ -3,6 +3,75 @@
 All notable changes to this module are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [4.0.0] - 2026-12-09
+
+A correctness and hardening release. Exposed JSON responses are byte-for-byte
+unchanged; what changes is that the library can no longer be used to produce a
+non-nil "nil" error, a panicking nil receiver, or a status line that contradicts
+the response body.
+
+### ⚠️ Breaking changes
+
+- **Module path is now `github.com/Ali127Dev/xerr/v4`.**
+- **`Wrap` and `Recover` return `error` instead of `*Error`.** With `*Error`,
+  `return xerr.Wrap(err, code)` from a function returning `error` produced a
+  non-nil error holding a nil pointer whenever `err` was nil (the typed-nil
+  trap) — so callers saw a failure for a successful operation, and calling
+  `Error()` on it panicked. The README even recommended that exact pattern. Both
+  functions now return a true, untyped `nil`. Use `FromError`/`From` (or
+  `New(code, WithErr(err))`) when you need the concrete type.
+- **`(*Error).HTTPStatus()` never returns a 4xx for an unexposed error.** An
+  infrastructure error such as `CodeRecordNotFound` (404) or `CodeDuplicateKey`
+  (409) used to answer with that 4xx while its body said
+  `INTERNAL_SERVER_ERROR` — contradicting the body and leaking exactly what the
+  body hides. It now answers 500. 5xx statuses are kept. `Code.HTTPStatus()`
+  still returns the raw registered value.
+- **Renamed identifiers** (wire values unchanged):
+  `ErrorReason*` → `Reason*`; `CodeExpiredToken` → `CodeTokenExpired`;
+  `CodeRefreshTokenInvalid` → `CodeInvalidRefreshToken`;
+  `CodeForeignKeyError` → `CodeForeignKeyConstraint`;
+  `SwaggerErrOutput` → `SwaggerError`; `SwaggerViolationOutput` → `SwaggerViolation`.
+  Each Go name now matches its wire value, and the reason type no longer
+  stutters (`xerr.ErrorReasonRequired` → `xerr.ReasonRequired`).
+- **`DefaultMessage()`** keys its generic fallback on `Exposed()` (honoring
+  `WithExpose`) instead of `Kind().Safe()`.
+
+### Added
+
+- `From(err) *Error` — normalize any error for the client boundary: the `*Error`
+  in the chain, or an unexposed `CodeUnknownError` wrapping a plain error.
+- `HasCode(err, code) bool` — whether any `*Error` in the chain carries `code`.
+- `WriteHTTP(w, err) error` — writes the complete client-safe JSON response
+  (status, `Content-Type`, `X-Content-Type-Options: nosniff`, body).
+- `(*Error).With(opts...) *Error` — copy-on-write derivation, safe for shared
+  sentinels; params, violations (and their params) and diagnostics are
+  deep-copied.
+- `(*Error).UnmarshalJSON` — decode another service's error response. The
+  decoded Kind comes from the local registry, so an unknown upstream code is not
+  re-exposed by default.
+- `(*Error).Format` — `%+v` prints the error followed by its captured stack.
+- `Code.Registered() bool`.
+
+### Fixed
+
+- Every `*Error` method is safe on a nil receiver (`Error()` returns `"<nil>"`,
+  `MarshalJSON` returns `null`, `LogValue` returns an empty value, ...) instead of
+  panicking.
+- `Is` no longer panics when the target is a nil `*Error`.
+- `FromError` reports `false` for a chain containing only a nil `*Error`.
+- `MarshalJSON` no longer fails the whole response when a `Param` value cannot be
+  encoded (channel, func, cyclic value): it re-encodes without the free-form
+  params, keeping code, message and violation field/reason.
+- `Violations()` and `With` deep-copy each violation's `Params` map, so a caller
+  can no longer mutate an error's state through a returned copy.
+
+### Internal
+
+- The two parallel registry maps (`kind.go`, `http_status.go`) are merged into
+  one `registry` map in `registry.go`, so a code's Kind and status can never
+  drift apart; `register.go` → `registry.go`.
+- CI runs tests with `-race` and uses the Go version from `go.mod`.
+
 ## [3.0.0] - 2026-09-19
 
 A deliberate breaking release with one purpose: close the direct-registry-mutation

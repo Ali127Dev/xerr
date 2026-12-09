@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Ali127Dev/xerr/v3"
+	"github.com/Ali127Dev/xerr/v4"
 )
 
 // Shared field names reused across this package's test tables.
@@ -15,6 +15,7 @@ const (
 	fieldEmail    = "email"
 	fieldPassword = "password"
 	mutatedValue  = "mutated"
+	internalBody  = `{"code":"INTERNAL_SERVER_ERROR"}`
 )
 
 func TestNew_DefaultKindFromCode(t *testing.T) {
@@ -76,8 +77,8 @@ func TestError_WithKindOverride(t *testing.T) {
 func TestError_MarshalJSON_Exposed(t *testing.T) {
 	e := xerr.New(xerr.CodeValidationFailed,
 		xerr.WithMessage("email format is invalid"),
-		xerr.WithViolation(fieldEmail, xerr.ErrorReasonInvalidFormat),
-		xerr.WithViolation(fieldPassword, xerr.ErrorReasonTooShort, xerr.P("min", 8)),
+		xerr.WithViolation(fieldEmail, xerr.ReasonInvalidFormat),
+		xerr.WithViolation(fieldPassword, xerr.ReasonTooShort, xerr.P("min", 8)),
 	)
 
 	data, err := json.Marshal(e)
@@ -146,7 +147,7 @@ func TestError_WithParam_HiddenWhenNotExposed(t *testing.T) {
 		t.Fatalf("Marshal() error = %v", err)
 	}
 
-	want := `{"code":"INTERNAL_SERVER_ERROR"}`
+	want := internalBody
 	if string(data) != want {
 		t.Fatalf("Marshal() = %s, want %s", data, want)
 	}
@@ -179,7 +180,7 @@ func TestError_MarshalJSON_NotExposed(t *testing.T) {
 		t.Fatalf("Marshal() error = %v", err)
 	}
 
-	want := `{"code":"INTERNAL_SERVER_ERROR"}`
+	want := internalBody
 	if string(data) != want {
 		t.Fatalf("Marshal() = %s, want %s", data, want)
 	}
@@ -280,7 +281,7 @@ func TestError_Is_MatchesByCodeOnly(t *testing.T) {
 
 	concrete := xerr.New(xerr.CodeNotFound,
 		xerr.WithMessage("user not found"),
-		xerr.WithViolation("id", xerr.ErrorReasonNotFound),
+		xerr.WithViolation("id", xerr.ReasonNotFound),
 	)
 
 	if !errors.Is(concrete, sentinel) {
@@ -316,13 +317,13 @@ func TestFromError(t *testing.T) {
 
 func TestWithViolations_Batch(t *testing.T) {
 	batch := []xerr.Violation{
-		{Field: fieldEmail, Reason: xerr.ErrorReasonRequired},
-		{Field: fieldPassword, Reason: xerr.ErrorReasonTooShort, Params: map[string]any{"min": 8}},
+		{Field: fieldEmail, Reason: xerr.ReasonRequired},
+		{Field: fieldPassword, Reason: xerr.ReasonTooShort, Params: map[string]any{"min": 8}},
 	}
 
 	e := xerr.New(xerr.CodeValidationFailed,
 		xerr.WithViolations(batch...),
-		xerr.WithViolation("username", xerr.ErrorReasonAlreadyExists),
+		xerr.WithViolation("username", xerr.ReasonAlreadyExists),
 	)
 
 	got := e.Violations()
@@ -335,7 +336,7 @@ func TestWithViolations_Batch(t *testing.T) {
 }
 
 func TestViolations_ReturnsCopy(t *testing.T) {
-	e := xerr.New(xerr.CodeValidationFailed, xerr.WithViolation(fieldEmail, xerr.ErrorReasonRequired))
+	e := xerr.New(xerr.CodeValidationFailed, xerr.WithViolation(fieldEmail, xerr.ReasonRequired))
 
 	v := e.Violations()
 	v[0].Field = mutatedValue
