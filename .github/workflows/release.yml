@@ -1,16 +1,22 @@
 name: release
 
-# Publishes a GitHub Release whose body is RELEASE_NOTES.md at the tagged
-# commit. Runs automatically when a v* tag is pushed; run it manually
-# (Actions → release → Run workflow) to (re)publish an existing tag.
+# Publishes a GitHub Release whose body is RELEASE_NOTES.md. Runs on its own:
+#   - when a v* tag is pushed (release for that tag), and
+#   - when RELEASE_NOTES.md (or this workflow) changes on main — the release is
+#     created or updated for the version in the notes' title ("# name vX.Y.Z"),
+#     if that tag exists; otherwise the run is skipped, and the tag push will
+#     publish it later.
+# It can also be started by hand (Actions → release → Run workflow).
 on:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths: [RELEASE_NOTES.md, .github/workflows/release.yml]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to release (e.g. v4.0.0)"
-        required: true
+        description: "Existing tag to release (empty = version from RELEASE_NOTES.md)"
+        required: false
 
 permissions:
   contents: write
@@ -19,24 +25,44 @@ jobs:
   release:
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
+      INPUT_TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
 
-      - name: Check release notes match the tag
+      - name: Resolve tag
+        id: tag
         run: |
           test -f RELEASE_NOTES.md || { echo "::error::RELEASE_NOTES.md is missing"; exit 1; }
-          head -n 5 RELEASE_NOTES.md | grep -qF "$TAG" || {
-            echo "::error::RELEASE_NOTES.md does not mention $TAG in its title — update it before tagging"; exit 1; }
+          notes_tag=$(head -n 1 RELEASE_NOTES.md | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*' | head -n 1 || true)
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="$notes_tag"
+          fi
+          if [ -z "$tag" ]; then
+            echo "::error::no version found in the first line of RELEASE_NOTES.md"; exit 1
+          fi
+          if [ "$tag" != "$notes_tag" ]; then
+            echo "::error::RELEASE_NOTES.md is for '$notes_tag', not '$tag' — update it"; exit 1
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "::notice::tag $tag does not exist yet; the release will be published when it is pushed"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Publish release
+        if: steps.tag.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           title="${GITHUB_REPOSITORY#*/} $TAG"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "$title" --notes-file RELEASE_NOTES.md
+            gh release edit "$TAG" --title "$title" --notes-file RELEASE_NOTES.md --latest
           else
-            gh release create "$TAG" --verify-tag --title "$title" --notes-file RELEASE_NOTES.md
+            gh release create "$TAG" --verify-tag --title "$title" --notes-file RELEASE_NOTES.md --latest
           fi
