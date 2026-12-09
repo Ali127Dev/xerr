@@ -1,0 +1,42 @@
+name: release
+
+# Publishes a GitHub Release whose body is RELEASE_NOTES.md at the tagged
+# commit. Runs automatically when a v* tag is pushed; run it manually
+# (Actions → release → Run workflow) to (re)publish an existing tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release (e.g. v4.0.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Check release notes match the tag
+        run: |
+          test -f RELEASE_NOTES.md || { echo "::error::RELEASE_NOTES.md is missing"; exit 1; }
+          head -n 5 RELEASE_NOTES.md | grep -qF "$TAG" || {
+            echo "::error::RELEASE_NOTES.md does not mention $TAG in its title — update it before tagging"; exit 1; }
+
+      - name: Publish release
+        run: |
+          title="${GITHUB_REPOSITORY#*/} $TAG"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$title" --notes-file RELEASE_NOTES.md
+          else
+            gh release create "$TAG" --verify-tag --title "$title" --notes-file RELEASE_NOTES.md
+          fi
