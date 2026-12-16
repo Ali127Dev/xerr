@@ -3,7 +3,9 @@ package xerr
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -122,16 +124,44 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.err }
 
-// Is reports whether target is an *Error with the same Code. Message,
-// Violations, and diagnostics are runtime detail and intentionally
-// excluded, so xerr.New(xerr.CodeNotFound) works as a sentinel for
-// errors.Is regardless of what detail a concrete instance carries.
+// Is reports whether e is an occurrence of target, for errors.Is. The Codes
+// must be equal, and every detail target carries must be present in e:
+//
+//   - its message, if set, must be equal;
+//   - each of its violations must be in e (same field and reason, and at
+//     least the same params).
+//
+// Extra detail on e is ignored, so a target with only a Code, such as
+// xerr.New(xerr.CodeNotFound), matches every error with that Code, while
+// two errors that share a Code but describe different things don't match.
+// Kind, diagnostics, the cause and the stack are never compared.
 func (e *Error) Is(target error) bool {
 	t, ok := target.(*Error)
-	if !ok {
+	if !ok || e == nil || t == nil {
 		return false
 	}
-	return e.code == t.code
+	if e.code != t.code || (t.message != "" && e.message != t.message) {
+		return false
+	}
+	for _, want := range t.violations {
+		if !slices.ContainsFunc(e.violations, func(v Violation) bool {
+			return v.Field == want.Field && v.Reason == want.Reason && containsParams(v.Params, want.Params)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// containsParams reports whether every entry of want is in have. Values
+// are free-form and may not be comparable with ==, hence DeepEqual.
+func containsParams(have, want map[string]any) bool {
+	for k, w := range want {
+		if h, ok := have[k]; !ok || !reflect.DeepEqual(h, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // Code returns the machine-readable error code. Safe to log always; safe

@@ -218,7 +218,7 @@ func TestError_ChainedWrap_PreservesFullDetail(t *testing.T) {
 	}
 }
 
-func TestError_Is_MatchesByCodeOnly(t *testing.T) {
+func TestError_Is_BareCodeMatchesAnyDetail(t *testing.T) {
 	sentinel := xerr.New(xerr.CodeNotFound)
 
 	concrete := xerr.New(xerr.CodeNotFound,
@@ -227,7 +227,7 @@ func TestError_Is_MatchesByCodeOnly(t *testing.T) {
 	)
 
 	if !errors.Is(concrete, sentinel) {
-		t.Fatal("errors.Is should match by Code, ignoring message/violations")
+		t.Fatal("a target with only a Code should match regardless of message/violations")
 	}
 
 	other := xerr.New(xerr.CodeConflict)
@@ -296,5 +296,36 @@ func TestDiagnostics_ReturnsCopy(t *testing.T) {
 
 	if e.Diagnostics()[xerr.DiagnosticOperation] != "op" {
 		t.Fatal("Diagnostics() should return a defensive copy")
+	}
+}
+
+// Sharing a Code must not make two errors equal: errors.Is against a
+// detailed target used to match (and swallow) unrelated errors.
+func TestError_Is_ComparesTargetDetail(t *testing.T) {
+	const nf = xerr.CodeNotFound
+	id := xerr.WithViolation("id", xerr.ErrorReasonRequired)
+	name := xerr.WithViolation("name", xerr.ErrorReasonRequired)
+
+	tests := []struct {
+		name        string
+		err, target error
+		want        bool
+	}{
+		{"same message", xerr.New(nf, xerr.WithMessage("a")), xerr.New(nf, xerr.WithMessage("a")), true},
+		{"different message", xerr.New(nf, xerr.WithMessage("a")), xerr.New(nf, xerr.WithMessage("b")), false},
+		{"error lacks message", xerr.New(nf), xerr.New(nf, xerr.WithMessage("a")), false},
+		{"extra violation", xerr.New(nf, id, name), xerr.New(nf, id), true},
+		{"different violation", xerr.New(nf, name), xerr.New(nf, id), false},
+		{"different violation param", xerr.New(nf, xerr.WithViolation("id", xerr.ErrorReasonTooShort, xerr.P("min", 1))), xerr.New(nf, xerr.WithViolation("id", xerr.ErrorReasonTooShort, xerr.P("min", 2))), false},
+		{"wrapped in chain", fmt.Errorf("ctx: %w", xerr.New(xerr.CodeConflict, xerr.WithErr(xerr.New(nf, xerr.WithMessage("a"))))), xerr.New(nf, xerr.WithMessage("a")), true},
+		{"joined", errors.Join(errors.New("x"), xerr.New(nf, xerr.WithMessage("a"))), xerr.New(nf, xerr.WithMessage("a")), true},
+		{"ignores diagnostics and cause", xerr.New(nf), xerr.New(nf, xerr.WithDiagnostic(xerr.DiagnosticOperation, "op"), xerr.WithErr(errors.New("x"))), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := errors.Is(tt.err, tt.target); got != tt.want {
+				t.Errorf("errors.Is(%v, %v) = %v, want %v", tt.err, tt.target, got, tt.want)
+			}
+		})
 	}
 }
