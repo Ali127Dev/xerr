@@ -64,12 +64,18 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.err }
 
+// Is reports whether target is an *Error with the same Code and Meta and,
+// if target has a message, the same message. A target without a message
+// matches any message.
 func (e *Error) Is(target error) bool {
 	t, ok := target.(*Error)
-	if !ok {
+	if !ok || e == nil || t == nil {
 		return false
 	}
 	if e.code != t.code {
+		return false
+	}
+	if t.message != "" && e.message != t.message {
 		return false
 	}
 	if len(e.meta) != len(t.meta) {
