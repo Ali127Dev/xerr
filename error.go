@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -78,6 +79,10 @@ type Error struct {
 	// stack is the call stack captured by WithStack or Recover, if any.
 	// Always logged (via Stack()), never sent to the client.
 	stack []uintptr
+
+	// origin is the error this one was derived from using With, if any. It
+	// exists only so Is can recognize the derived error as its sentinel.
+	origin *Error
 }
 
 // nilString is what Error() and the fmt verbs render for a nil *Error.
@@ -183,17 +188,56 @@ func (e *Error) Unwrap() error {
 	return e.err
 }
 
-// Is reports whether target is an *Error with the same Code. Message,
-// Violations, and diagnostics are runtime detail and intentionally
-// excluded, so xerr.New(xerr.CodeNotFound) works as a sentinel for
-// errors.Is regardless of what detail a concrete instance carries. See
-// also HasCode.
+// Is reports whether e is an occurrence of target, for errors.Is. The Codes
+// must be equal, and every detail target carries must be present in e:
+//
+//   - its message, if set, must be equal;
+//   - each of its params must be in e with an equal value;
+//   - each of its violations must be in e (same field and reason, and at
+//     least the same params).
+//
+// Extra detail on e is ignored, so a target with only a Code, such as
+// xerr.New(xerr.CodeNotFound), matches every error with that Code, while
+// two errors that share a Code but describe different things don't match.
+// Kind, diagnostics, the cause and the stack are never compared.
+//
+// An error derived from target using With always matches it, even if With
+// replaced some of target's detail. To test the Code alone, use HasCode.
 func (e *Error) Is(target error) bool {
 	t, ok := target.(*Error)
 	if !ok || e == nil || t == nil {
 		return false
 	}
-	return e.code == t.code
+	for o := e.origin; o != nil; o = o.origin {
+		if o == t {
+			return true
+		}
+	}
+	if e.code != t.code || (t.message != "" && e.message != t.message) {
+		return false
+	}
+	if !containsParams(e.params, t.params) {
+		return false
+	}
+	for _, want := range t.violations {
+		if !slices.ContainsFunc(e.violations, func(v Violation) bool {
+			return v.Field == want.Field && v.Reason == want.Reason && containsParams(v.Params, want.Params)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// containsParams reports whether every entry of want is in have. Values
+// are free-form and may not be comparable with ==, hence DeepEqual.
+func containsParams(have, want map[string]any) bool {
+	for k, w := range want {
+		if h, ok := have[k]; !ok || !reflect.DeepEqual(h, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // Code returns the machine-readable error code. Safe to log always; safe
@@ -361,6 +405,7 @@ func (e *Error) With(opts ...ErrorOption) *Error {
 		violations:  cloneViolations(e.violations),
 		diagnostics: maps.Clone(e.diagnostics),
 		stack:       e.stack, // never mutated after capture
+		origin:      e,
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -437,7 +482,8 @@ func (e *Error) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON decodes the client-facing JSON produced by MarshalJSON —
 // typically an error response received from another service — back into
 // an *Error, so it can be inspected with Code(), HasCode, errors.Is, or
-// forwarded.
+// forwarded. Param values come back as plain JSON types (an int becomes a
+// float64), so prefer HasCode over errors.Is with a target that has params.
 //
 // The wire format carries no Kind, so the decoded error takes its Code's
 // locally registered Kind (KindUnknown for a code this process has not

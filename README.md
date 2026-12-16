@@ -370,12 +370,20 @@ What your logs see (via `slog.Error("...", "err", err)`): the full chain, includ
 
 `*xerr.Error` works with Go's standard `errors` package.
 
-**`errors.Is`** — compares by `Code` only (not message, not violations — those are runtime detail that shouldn't matter for identity checks):
+**`errors.Is`** — the `Code`s must be equal, and every detail the target carries (message, params and violations) must be present in the error too. Extra detail on the error is ignored, so a target with only a `Code` matches every error with that code:
 
 ```go
 if errors.Is(err, xerr.New(xerr.CodeNotFound)) {
     // handle "not found" generically, wherever it came from
 }
+```
+
+A target with detail matches only that specific error, not everything that shares its code:
+
+```go
+var ErrAlreadyPaid = xerr.New(xerr.CodeConflict, xerr.WithMessage("payment already finalized"))
+
+errors.Is(xerr.New(xerr.CodeConflict, xerr.WithMessage("seat already taken")), ErrAlreadyPaid) // false
 ```
 
 **`errors.As` / `FromError`** — pull the concrete `*xerr.Error` back out of an error chain (e.g. after it's been wrapped by `fmt.Errorf("...: %w", err)` somewhere):
@@ -394,7 +402,7 @@ xe, ok := xerr.FromError(err)
 xe := xerr.From(err)
 ```
 
-**`HasCode`** — the short form of the `errors.Is` check above; it looks at every `*xerr.Error` in the chain:
+**`HasCode`** — the short form of the code-only `errors.Is` check above; it looks at every `*xerr.Error` in the chain:
 
 ```go
 if xerr.HasCode(err, xerr.CodeNotFound) { ... }
@@ -625,7 +633,7 @@ func (s *Service) Get(ctx context.Context, id string) (*User, error) {
     return nil, ErrUserNotFound.With(xerr.WithDiagnostic(xerr.DiagnosticResource, "user:"+id))
 }
 
-errors.Is(err, ErrUserNotFound) // true — identity is the Code
+errors.Is(err, ErrUserNotFound) // true — a With copy always matches its sentinel
 ```
 
 **Decoding another service's error.** `*xerr.Error` implements `json.Unmarshaler`, so a Go client can decode an error response body produced by `MarshalJSON` and branch on it:
@@ -828,7 +836,7 @@ Use these with `WithViolation(field, reason, params...)`. `params` in the table 
 | `DefaultMessage() string` | Best-effort English fallback text | See [Step 13](#step-13-defaultmessage--a-plain-english-fallback). |
 | `Error() string` | One-line description for plain-text logs | Always full detail; excludes `Stack()`. |
 | `Unwrap() error` | The wrapped cause | For `errors.Unwrap`/`errors.Is`/`errors.As`. |
-| `Is(target error) bool` | Whether `target` has the same `Code()` | For `errors.Is`. |
+| `Is(target error) bool` | Whether the error has `target`'s `Code()` and every detail `target` carries | For `errors.Is`. |
 | `MarshalJSON() ([]byte, error)` | Client-safe JSON | See [Step 3](#step-3-understand-kind-and-who-gets-to-see-what). Never fails because of an unencodable param. |
 | `UnmarshalJSON([]byte) error` | Decodes a `MarshalJSON` body | See [Step 17](#step-17-sentinels-with-and-service-to-service-errors). |
 | `Format(fmt.State, rune)` | `%v`/`%s`: `Error()`; `%+v`: plus stack | |
