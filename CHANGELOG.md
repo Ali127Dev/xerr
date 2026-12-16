@@ -3,6 +3,24 @@
 All notable changes to this module are documented here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.1.1] - 2026-12-16
+
+### Fixed
+
+- **`errors.Is` no longer treats every error with the same `Code` as the same
+  error.** `Error.Is` compared only the `Code`, so "department not found"
+  matched an "employee not found" sentinel, and a check such as
+  `errors.Is(err, ErrPaymentAlreadyFinalized)` silently swallowed any other
+  `CONFLICT`. Every detail the target carries must now be present in the error
+  too: message (if set), params, and violations. Extra detail on the error is ignored.
+
+### Upgrade note
+
+- A target that carries only a `Code` still matches every error with that code,
+  so `errors.Is(err, xerr.New(xerr.CodeNotFound))` behaves as before. Code that
+  used a *detailed* error to test for the code alone now gets `false`; compare
+  against a bare `xerr.New(code)` instead.
+
 ## [2.1.0] - 2026-09-19
 
 A backward-compatible feature release: applications can now register
