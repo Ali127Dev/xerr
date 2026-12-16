@@ -357,12 +357,20 @@ What your logs see (via `slog.Error("...", "err", xe)`): the full chain, includi
 
 `*xerr.Error` works with Go's standard `errors` package.
 
-**`errors.Is`** — compares by `Code` only (not message, not violations — those are runtime detail that shouldn't matter for identity checks):
+**`errors.Is`** — the `Code`s must be equal, and every detail the target carries (message, params and violations) must be present in the error too. Extra detail on the error is ignored, so a target with only a `Code` matches every error with that code:
 
 ```go
 if errors.Is(err, xerr.New(xerr.CodeNotFound)) {
     // handle "not found" generically, wherever it came from
 }
+```
+
+A target with detail matches only that specific error, not everything that shares its code:
+
+```go
+var ErrAlreadyPaid = xerr.New(xerr.CodeConflict, xerr.WithMessage("payment already finalized"))
+
+errors.Is(xerr.New(xerr.CodeConflict, xerr.WithMessage("seat already taken")), ErrAlreadyPaid) // false
 ```
 
 **`errors.As` / `FromError`** — pull the concrete `*xerr.Error` back out of an error chain (e.g. after it's been wrapped by `fmt.Errorf("...: %w", err)` somewhere):
@@ -734,7 +742,7 @@ Use these with `WithViolation(field, reason, params...)`. `params` in the table 
 | `DefaultMessage() string` | Best-effort English fallback text | See [Step 13](#step-13-defaultmessage--a-plain-english-fallback). |
 | `Error() string` | One-line description for plain-text logs | Always full detail; excludes `Stack()`. |
 | `Unwrap() error` | The wrapped cause | For `errors.Unwrap`/`errors.Is`/`errors.As`. |
-| `Is(target error) bool` | Whether `target` has the same `Code()` | For `errors.Is`. |
+| `Is(target error) bool` | Whether the error has `target`'s `Code()` and every detail `target` carries | For `errors.Is`. |
 | `MarshalJSON() ([]byte, error)` | Client-safe JSON | See [Step 3](#step-3-understand-kind-and-who-gets-to-see-what). |
 | `LogValue() slog.Value` | Structured log view | See [Step 10](#step-10-logging-with-logslog). Unfiltered — includes everything, unlike `MarshalJSON`. |
 
